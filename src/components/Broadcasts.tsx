@@ -21,6 +21,12 @@ interface AccountType {
   firm_id: string;
 }
 
+interface User {
+  id: string;
+  email: string;
+  timezone: string;
+}
+
 export default function Broadcasts() {
   const [broadcasts, setBroadcasts] = useState<Broadcast[]>([]);
   const [firms, setFirms] = useState<Firm[]>([]);
@@ -29,8 +35,34 @@ export default function Broadcasts() {
   const [selectedType, setSelectedType] = useState<string>("");
   const [message, setMessage] = useState<string>("");
   const [isLoading, setIsLoading] = useState(false);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  // Fetch firms on page load
+  // Fetch logged-in user + custom user row
+  useEffect(() => {
+    const fetchUser = async () => {
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      if (authError || !authData?.user) {
+        console.error("Error fetching auth user:", authError);
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from("users")
+        .select("*")
+        .eq("auth_id", authData.user.id)
+        .single();
+
+      if (error) {
+        console.error("Error fetching user row:", error);
+      } else {
+        setCurrentUser(data);
+      }
+    };
+    fetchUser();
+  }, []);
+
+  // Fetch firms
   useEffect(() => {
     const fetchFirms = async () => {
       const { data, error } = await supabase.from("firms").select("*");
@@ -40,7 +72,7 @@ export default function Broadcasts() {
     fetchFirms();
   }, []);
 
-  // Fetch broadcasts on page load
+  // Fetch broadcasts
   useEffect(() => {
     const fetchBroadcasts = async () => {
       const { data, error } = await supabase
@@ -70,14 +102,13 @@ export default function Broadcasts() {
     fetchAccountTypes();
   }, [selectedFirm]);
 
-  // Handle broadcast submission
+  // Submit broadcast
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedFirm || !selectedType || !message.trim()) return;
 
     setIsLoading(true);
 
-    // Lookup firm & account type names
     const firm = firms.find((f) => f.id === selectedFirm);
     const accountType = accountTypes.find((t) => t.id === selectedType);
 
@@ -107,23 +138,29 @@ export default function Broadcasts() {
     setIsLoading(false);
   };
 
-  // Handle delete
-  const handleDelete = async (id: string) => {
-    const { error } = await supabase.from("broadcasts").delete().eq("id", id);
+  // Delete broadcast
+  const confirmDelete = async () => {
+    if (!confirmDeleteId) return;
+    const { error } = await supabase
+      .from("broadcasts")
+      .delete()
+      .eq("id", confirmDeleteId);
     if (error) {
       console.error("Error deleting broadcast:", error);
     } else {
-      setBroadcasts(broadcasts.filter((b) => b.id !== id));
+      setBroadcasts(broadcasts.filter((b) => b.id !== confirmDeleteId));
+      setConfirmDeleteId(null);
     }
   };
 
-  // Format time
+  // Format time for user
   const formatTime = (date: string) => {
     return new Date(date).toLocaleString("en-US", {
       month: "short",
       day: "numeric",
       hour: "2-digit",
       minute: "2-digit",
+      timeZone: currentUser?.timezone || "UTC",
     });
   };
 
@@ -145,11 +182,10 @@ export default function Broadcasts() {
         </h2>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Firm Selection */}
           <select
             value={selectedFirm}
             onChange={(e) => setSelectedFirm(e.target.value)}
-            className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            className="w-full px-4 py-3 border border-gray-300 rounded-lg"
             required
           >
             <option value="">Choose a firm...</option>
@@ -160,12 +196,11 @@ export default function Broadcasts() {
             ))}
           </select>
 
-          {/* Account Type Selection */}
           {selectedFirm && (
             <select
               value={selectedType}
               onChange={(e) => setSelectedType(e.target.value)}
-              className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              className="w-full px-4 py-3 border border-gray-300 rounded-lg"
               required
             >
               <option value="">Choose account type...</option>
@@ -177,20 +212,19 @@ export default function Broadcasts() {
             </select>
           )}
 
-          {/* Message */}
           <textarea
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             placeholder="Enter your broadcast message..."
             rows={4}
-            className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
+            className="w-full px-4 py-3 border border-gray-300 rounded-lg resize-none"
             required
           />
 
           <button
             type="submit"
             disabled={isLoading}
-            className="bg-blue-600 text-white px-6 py-3 rounded-lg hover:bg-blue-700 focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 transition duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center space-x-2"
+            className="bg-blue-600 text-white px-6 py-3 rounded-lg hover:bg-blue-700 transition disabled:opacity-50 flex items-center space-x-2"
           >
             {isLoading ? (
               <>
@@ -228,7 +262,7 @@ export default function Broadcasts() {
             {broadcasts.map((broadcast) => (
               <div
                 key={broadcast.id}
-                className="border border-gray-200 rounded-lg p-4 hover:bg-gray-50 transition duration-200"
+                className="border border-gray-200 rounded-lg p-4 hover:bg-gray-50 transition"
               >
                 <div className="flex items-center justify-between mb-3">
                   <div className="flex items-center space-x-2">
@@ -248,7 +282,7 @@ export default function Broadcasts() {
                       <span>{formatTime(broadcast.created_at)}</span>
                     </div>
                     <button
-                      onClick={() => handleDelete(broadcast.id)}
+                      onClick={() => setConfirmDeleteId(broadcast.id)}
                       className="text-red-500 hover:text-red-700"
                       title="Delete Broadcast"
                     >
@@ -264,6 +298,34 @@ export default function Broadcasts() {
           </div>
         )}
       </div>
+
+      {/* Delete Confirmation Modal */}
+      {confirmDeleteId && (
+        <div className="fixed inset-0 flex items-center justify-center bg-black bg-opacity-40 z-50">
+          <div className="bg-white rounded-lg p-6 shadow-lg max-w-sm w-full">
+            <h3 className="text-lg font-semibold mb-4">
+              Confirm Delete
+            </h3>
+            <p className="text-gray-600 mb-6">
+              Are you sure you want to delete this broadcast?
+            </p>
+            <div className="flex justify-end space-x-3">
+              <button
+                onClick={() => setConfirmDeleteId(null)}
+                className="px-4 py-2 rounded-lg border border-gray-300 hover:bg-gray-100"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={confirmDelete}
+                className="px-4 py-2 rounded-lg bg-red-600 text-white hover:bg-red-700"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
